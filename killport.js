@@ -1,27 +1,10 @@
 #!/usr/bin/env node
 'use strict';
 
-// Zero dependencies — uses only Node.js built-ins: child_process, readline, process
-
 const { execSync } = require('child_process');
-const readline = require('readline');
-
-// ─── ANSI Colors ──────────────────────────────────────────────────────────────
-
-const c = {
-  reset:     '\x1b[0m',
-  bold:      '\x1b[1m',
-  dim:       '\x1b[2m',
-  red:       '\x1b[31m',
-  green:     '\x1b[32m',
-  yellow:    '\x1b[33m',
-  cyan:      '\x1b[36m',
-  bgGreen:   '\x1b[42m\x1b[30m',
-  bgRed:     '\x1b[41m\x1b[97m',
-  bgCyan:    '\x1b[46m\x1b[30m',
-};
-
-function color(code, text) { return `${code}${text}${c.reset}`; }
+const chalk = require('chalk');
+const Table = require('cli-table3');
+const inquirer = require('inquirer');
 
 // ─── Data Collection ──────────────────────────────────────────────────────────
 
@@ -79,138 +62,128 @@ function parseTasklist(raw) {
   return map;
 }
 
-function buildPortList() {
+// Processes that are Windows kernel/service internals — not user-killable
+const SYSTEM_PROCESSES = new Set([
+  'system', 'system idle process', 'registry', 'smss.exe', 'csrss.exe',
+  'wininit.exe', 'winlogon.exe', 'lsass.exe', 'services.exe', 'svchost.exe',
+  'ntoskrnl.exe', 'hal.dll', 'spoolsv.exe', 'dwm.exe', 'fontdrvhost.exe',
+  'memory compression', 'secure system', 'dllhost.exe', 'runtimebroker.exe',
+  'wmiprvse.exe', 'searchindexer.exe', 'dashost.exe', 'wuauclt.exe',
+  'audiodg.exe', 'conhost.exe', 'taskhostw.exe', 'sihost.exe', 'ctfmon.exe',
+  'lsaiso.exe', 'msmpeng.exe', 'nissrv.exe', 'securityhealthservice.exe',
+  'sgrmbroker.exe', 'msdtc.exe', 'wlanext.exe', 'unsecapp.exe',
+]);
+
+function isSystemProcess(name, pid) {
+  if (pid <= 4) return true;
+  return SYSTEM_PROCESSES.has(name.toLowerCase());
+}
+
+function buildPortList({ showAll = false } = {}) {
   const ports      = parseNetstat(runNetstat());
   const processMap = parseTasklist(runTasklist());
 
-  return ports
-    .map(p => ({ ...p, processName: processMap.get(p.pid) || 'Unknown' }))
+  const enriched = ports.map(p => ({
+    ...p,
+    processName: processMap.get(p.pid) || 'Unknown',
+  }));
+
+  if (showAll) return enriched.sort((a, b) => a.port - b.port);
+
+  return enriched
+    .filter(p => !isSystemProcess(p.processName, p.pid))
     .sort((a, b) => a.port - b.port);
 }
 
 // ─── Table Renderer ───────────────────────────────────────────────────────────
 
-const COL = { port: 7, proto: 6, state: 11, pid: 8, name: 34 };
-
-function pad(str, len) {
-  const s = String(str);
-  return s.length >= len ? s.slice(0, len - 1) + '…' : s.padEnd(len);
-}
-
 function renderTable(ports) {
-  const sep   = '+' + [COL.port, COL.proto, COL.state, COL.pid, COL.name].map(n => '-'.repeat(n + 2)).join('+') + '+';
-  const hCell = (t, w) => color(c.cyan + c.bold, ` ${pad(t, w)} `);
-
-  console.log(sep);
-  console.log(`|${hCell('PORT', COL.port)}|${hCell('PROTO', COL.proto)}|${hCell('STATE', COL.state)}|${hCell('PID', COL.pid)}|${hCell('PROCESS NAME', COL.name)}|`);
-  console.log(sep);
+  const table = new Table({
+    head: [
+      chalk.cyan('PORT'),
+      chalk.cyan('PROTO'),
+      chalk.cyan('STATE'),
+      chalk.cyan('PID'),
+      chalk.cyan('PROCESS NAME'),
+    ],
+    colWidths: [8, 7, 12, 8, 35],
+    style: { head: [], border: ['gray'] },
+  });
 
   for (const p of ports) {
-    const isSystem = p.pid <= 4 || p.processName.toLowerCase().includes('system');
-    const nameStr  = isSystem ? color(c.red,    pad(p.processName, COL.name))
-                              : color(c.green,  pad(p.processName, COL.name));
-    const portStr  = color(c.yellow, pad(p.port,     COL.port));
-    const pidStr   = color(c.dim,    pad(p.pid,      COL.pid));
-
-    console.log(`| ${portStr} | ${pad(p.protocol, COL.proto)} | ${pad(p.state, COL.state)} | ${pidStr} | ${nameStr} |`);
+    const sys     = isSystemProcess(p.processName, p.pid);
+    const nameCol = sys ? chalk.dim(p.processName) : chalk.green(p.processName);
+    const portCol = sys ? chalk.dim(String(p.port)) : chalk.yellow(String(p.port));
+    table.push([portCol, p.protocol, p.state, String(p.pid), nameCol]);
   }
 
-  console.log(sep);
+  console.log(table.toString());
 }
 
-// ─── Interactive Checkbox (raw stdin, no dependencies) ────────────────────────
+// ─── Interactive Prompt ───────────────────────────────────────────────────────
 
-function renderCheckbox(ports, cursor, selected) {
-  const lines = [];
-  for (let i = 0; i < ports.length; i++) {
-    const p       = ports[i];
-    const checked = selected.has(i) ? color(c.green, '[x]') : color(c.dim, '[ ]');
-    const isCursor = i === cursor;
-    const nameStr = p.pid <= 4 ? color(c.red, pad(p.processName, 28)) : color(c.green, pad(p.processName, 28));
-    const row = `  ${checked} ${color(c.yellow, pad(p.port, 6))} ${pad(p.protocol, 5)} ${pad(p.state, 11)} ${color(c.dim, pad(p.pid, 7))} ${nameStr}`;
-    lines.push(isCursor ? color(c.bgCyan, `>${row.slice(1)}`) : row);
-  }
-  return lines.join('\n');
-}
+// Returns selected items, or null if user pressed Esc to exit
+async function promptSelection(ports) {
+  const maxNameLen = 28;
+  const choices = ports.map(p => {
+    const truncName = p.processName.length > maxNameLen
+      ? p.processName.slice(0, maxNameLen - 1) + '…'
+      : p.processName;
 
-function promptCheckbox(ports) {
-  return new Promise((resolve) => {
-    let cursor   = 0;
-    const selected = new Set();
-
-    // Switch stdin to raw mode
-    readline.emitKeypressEvents(process.stdin);
-    if (process.stdin.isTTY) process.stdin.setRawMode(true);
-
-    // Instructions header
-    const header = [
-      color(c.dim, '  Use ↑/↓ to move, Space to select, A to toggle all, Enter to confirm, Q/Esc to quit'),
-      color(c.dim, `  ${'PORT'.padEnd(6)} ${'PROTO'.padEnd(5)} ${'STATE'.padEnd(11)} ${'PID'.padEnd(7)} PROCESS NAME`),
-    ].join('\n');
-
-    let rendered = '';
-
-    function draw() {
-      // Clear previous render
-      if (rendered) {
-        const lines = rendered.split('\n').length;
-        process.stdout.write(`\x1b[${lines}A\x1b[0J`);
-      }
-      rendered = renderCheckbox(ports, cursor, selected);
-      process.stdout.write(rendered + '\n');
-    }
-
-    process.stdout.write(header + '\n');
-    draw();
-
-    function cleanup() {
-      if (process.stdin.isTTY) process.stdin.setRawMode(false);
-      process.stdin.removeListener('keypress', onKey);
-    }
-
-    function onKey(str, key) {
-      if (!key) return;
-
-      if (key.name === 'up' || key.name === 'k') {
-        cursor = (cursor - 1 + ports.length) % ports.length;
-        draw();
-      } else if (key.name === 'down' || key.name === 'j') {
-        cursor = (cursor + 1) % ports.length;
-        draw();
-      } else if (key.name === 'space') {
-        if (selected.has(cursor)) selected.delete(cursor);
-        else selected.add(cursor);
-        draw();
-      } else if (str === 'a' || str === 'A') {
-        if (selected.size === ports.length) selected.clear();
-        else ports.forEach((_, i) => selected.add(i));
-        draw();
-      } else if (key.name === 'return') {
-        cleanup();
-        resolve(ports.filter((_, i) => selected.has(i)));
-      } else if (key.name === 'escape' || str === 'q' || str === 'Q') {
-        cleanup();
-        resolve([]);
-      } else if (key.ctrl && key.name === 'c') {
-        cleanup();
-        process.exit(0);
-      }
-    }
-
-    process.stdin.on('keypress', onKey);
+    return {
+      name: [
+        chalk.yellow(String(p.port).padEnd(6)),
+        p.protocol.padEnd(5),
+        p.state.padEnd(11),
+        chalk.dim(String(p.pid).padEnd(7)),
+        chalk.green(truncName),
+      ].join(' '),
+      value: p,
+      short: `port ${p.port} (${p.processName})`,
+    };
   });
-}
 
-// ─── Confirm Prompt ───────────────────────────────────────────────────────────
-
-function promptConfirm(message) {
   return new Promise((resolve) => {
-    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-    rl.question(`${message} [y/N]: `, (answer) => {
-      rl.close();
-      resolve(answer.trim().toLowerCase() === 'y');
+    let escaped = false;
+
+    // Intercept Esc before inquirer sees it
+    const onKeypress = (str, key) => {
+      if (key && key.name === 'escape') {
+        escaped = true;
+        // Inject Enter so inquirer resolves cleanly with whatever is selected
+        process.stdin.emit('keypress', '\r', { name: 'return', sequence: '\r' });
+      }
+    };
+
+    process.stdin.on('keypress', onKeypress);
+
+    inquirer.prompt([{
+      type: 'checkbox',
+      name: 'selected',
+      message: 'Select processes to kill  ' + chalk.dim('(Space=select  Enter=confirm  Esc=exit)') + ':',
+      choices,
+      pageSize: 20,
+    }]).then(({ selected }) => {
+      process.stdin.removeListener('keypress', onKeypress);
+      resolve(escaped ? null : selected);
     });
   });
+}
+
+async function confirmKill(items) {
+  console.log('\n' + chalk.bold('Selected for termination:'));
+  for (const i of items) {
+    console.log(`  ${chalk.yellow(i.port)}  ${chalk.green(i.processName)}  (PID ${i.pid})`);
+  }
+
+  const { confirmed } = await inquirer.prompt([{
+    type: 'confirm',
+    name: 'confirmed',
+    message: chalk.red(`Kill ${items.length} process(es)?`),
+    default: false,
+  }]);
+
+  return confirmed;
 }
 
 // ─── Kill Processes ───────────────────────────────────────────────────────────
@@ -218,20 +191,20 @@ function promptConfirm(message) {
 function killProcesses(items) {
   const pids = [...new Set(items.map(i => i.pid))];
 
-  console.log('\n' + color(c.bold, 'Results:'));
+  console.log('\n' + chalk.bold('Results:'));
 
   for (const pid of pids) {
     const item = items.find(i => i.pid === pid);
     try {
       execSync(`taskkill /F /PID ${pid}`, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] });
-      console.log(`  ${color(c.bgGreen, ' KILLED ')}  port ${color(c.yellow, item.port)}  ${item.processName}  (PID ${pid})`);
+      console.log(`  ${chalk.bgGreen.black(' KILLED ')}  port ${chalk.yellow(item.port)}  ${item.processName}  (PID ${pid})`);
     } catch (err) {
       const msg    = (err.stderr || err.stdout || err.message || '').trim();
       const reason = (msg.toLowerCase().includes('access') || msg.toLowerCase().includes('denied'))
         ? 'Access denied — run as Administrator'
         : msg.split('\n')[0];
-      console.log(`  ${color(c.bgRed, ' FAILED ')}  port ${color(c.yellow, item.port)}  ${item.processName}  (PID ${pid})`);
-      console.log(`           ${color(c.dim, reason)}`);
+      console.log(`  ${chalk.bgRed.white(' FAILED ')}  port ${chalk.yellow(item.port)}  ${item.processName}  (PID ${pid})`);
+      console.log(`           ${chalk.dim(reason)}`);
     }
   }
 }
@@ -239,49 +212,72 @@ function killProcesses(items) {
 // ─── Main ─────────────────────────────────────────────────────────────────────
 
 async function main() {
-  console.log(color(c.bold + c.cyan, '\n  PORT KILLER'));
-  console.log(color(c.dim, '  Lists all open listening ports — select to kill\n'));
+  const args    = process.argv.slice(2);
+  const showAll = args.includes('--all') || args.includes('-a');
+  const debug   = args.includes('--debug');
 
-  let ports;
-  try {
-    ports = buildPortList();
-  } catch (err) {
-    console.error(color(c.red, 'Error collecting port data: ') + err.message);
-    process.exit(1);
+  console.log(chalk.bold.cyan('\n  PORT KILLER'));
+  console.log(chalk.dim('  Lists all open listening ports — select to kill\n'));
+
+  if (showAll) console.log(chalk.yellow('  [--all] Showing all ports including system processes\n'));
+
+  // Loop: after killing, refresh and show the list again
+  while (true) {
+    let ports;
+    try {
+      if (debug) {
+        const raw = buildPortList({ showAll: true });
+        console.log(chalk.dim('  --- DEBUG: all raw ports before filter ---'));
+        for (const p of raw) {
+          const filtered = isSystemProcess(p.processName, p.pid);
+          const marker   = filtered ? chalk.red('FILTERED') : chalk.green('VISIBLE ');
+          console.log(`  ${marker}  port ${String(p.port).padEnd(6)} pid ${String(p.pid).padEnd(7)} ${p.processName}`);
+        }
+        console.log(chalk.dim('  --- end debug ---\n'));
+      }
+      ports = buildPortList({ showAll });
+    } catch (err) {
+      console.error(chalk.red('Error collecting port data: ') + err.message);
+      process.exit(1);
+    }
+
+    if (ports.length === 0) {
+      console.log(chalk.yellow('\nNo user-level ports found.'));
+      console.log(chalk.dim('  Tip: run with --all to see system ports, or --debug to see what is being filtered'));
+      process.exit(0);
+    }
+
+    renderTable(ports);
+    console.log(chalk.dim(`\n  ${ports.length} port(s) found\n`));
+
+    // null means Esc was pressed → exit
+    const selected = await promptSelection(ports);
+
+    if (selected === null) {
+      console.log(chalk.dim('\nExiting.'));
+      process.exit(0);
+    }
+
+    if (selected.length === 0) {
+      console.log(chalk.dim('\nNo processes selected. Exiting.'));
+      process.exit(0);
+    }
+
+    const ok = await confirmKill(selected);
+
+    if (!ok) {
+      console.log(chalk.dim('\nAborted. Refreshing list...\n'));
+      continue;
+    }
+
+    killProcesses(selected);
+    console.log(chalk.dim('\nRefreshing list...\n'));
+    // small pause so killed processes are gone from netstat
+    await new Promise(r => setTimeout(r, 500));
   }
-
-  if (ports.length === 0) {
-    console.log(color(c.yellow, 'No open listening ports found.'));
-    process.exit(0);
-  }
-
-  renderTable(ports);
-  console.log(color(c.dim, `\n  ${ports.length} port(s) found\n`));
-
-  const selected = await promptCheckbox(ports);
-
-  if (selected.length === 0) {
-    console.log(color(c.dim, '\nNo processes selected. Exiting.'));
-    process.exit(0);
-  }
-
-  console.log('\n' + color(c.bold, 'Selected for termination:'));
-  for (const i of selected) {
-    console.log(`  port ${color(c.yellow, i.port)}  ${color(c.green, i.processName)}  (PID ${i.pid})`);
-  }
-
-  const ok = await promptConfirm(color(c.red, `\nKill ${selected.length} process(es)?`));
-
-  if (!ok) {
-    console.log(color(c.dim, 'Aborted.'));
-    process.exit(0);
-  }
-
-  killProcesses(selected);
-  console.log('');
 }
 
 main().catch(err => {
-  console.error(color(c.red, 'Unexpected error: ') + err.message);
+  console.error(chalk.red('Unexpected error: ') + err.message);
   process.exit(1);
 });

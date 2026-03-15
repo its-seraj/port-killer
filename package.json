@@ -1,13 +1,23 @@
 {
   "name": "port-killer",
   "version": "1.0.0",
-  "description": "CLI tool to list open ports and kill processes — zero dependencies",
-  "main": "killport.js",
+  "description": "CLI tool to list open ports and kill processes",
+  "main": "dist/killport.js",
   "bin": {
-    "port-killer": "./killport.js"
+    "port-killer": "./dist/killport.js"
   },
   "scripts": {
-    "start": "node killport.js"
+    "build": "esbuild killport.js --bundle --platform=node --target=node16 --outfile=dist/killport.js",
+    "start": "node dist/killport.js",
+    "dev": "node killport.js"
+  },
+  "dependencies": {
+    "chalk": "^4.1.2",
+    "cli-table3": "^0.6.3",
+    "inquirer": "^8.2.6"
+  },
+  "devDependencies": {
+    "esbuild": "^0.20.0"
   },
   "license": "ISC"
 }
