@@ -1,0 +1,13 @@
+{
+  "name": "port-killer",
+  "version": "1.0.0",
+  "description": "CLI tool to list open ports and kill processes — zero dependencies",
+  "main": "killport.js",
+  "bin": {
+    "port-killer": "./killport.js"
+  },
+  "scripts": {
+    "start": "node killport.js"
+  },
+  "license": "ISC"
+}
