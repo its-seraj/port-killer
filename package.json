@@ -1,5 +1,5 @@
 {
-  "name": "port-killer",
+  "name": "@its_seraj/port-killer",
   "version": "1.0.0",
   "description": "CLI tool to list open ports and kill processes",
   "main": "dist/killport.js",
