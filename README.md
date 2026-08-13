@@ -18,48 +18,18 @@ npm -v
 
 ## Installation
 
-### 1. Clone or download the project
+### 1. Install
 
 ```powershell
-cd C:\Users\serajkhan_bamboobox
-git clone <repo-url> port-killer
-cd port-killer
-```
-
-Or if you already have the folder:
-
-```powershell
-cd C:\Users\serajkhan_bamboobox\port-killer
-```
-
-### 2. Install dependencies
-
-```powershell
-npm install
-```
-
-### 3. Build
-
-This bundles everything into a single file at `dist/killport.js` with no runtime dependencies.
-
-```powershell
-npm run build
-```
-
-### 4. Run
-
-```powershell
-node dist/killport.js
+npm i @its_seraj/port-killer
 ```
 
 ---
 
-## Global install (run from anywhere)
-
-After building, install globally so you can type `port-killer` from any terminal:
+install globally so you can type `port-killer` from any terminal:
 
 ```powershell
-npm install -g .
+npm i -g @its_seraj/port-killer
 ```
 
 Then run it from anywhere:
@@ -71,7 +41,7 @@ port-killer
 To uninstall:
 
 ```powershell
-npm uninstall -g port-killer
+npm uninstall -g @its_seraj/port-killer
 ```
 
 ---
